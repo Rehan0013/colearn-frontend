@@ -1,5 +1,6 @@
 "use server";
 import { apiGet, apiPost } from "./apiClient";
+import { cookies } from "next/headers";
 
 const AUTH_URL = process.env.NEXT_PUBLIC_AUTH_URL;
 
@@ -15,6 +16,9 @@ export async function fetchCurrentUserAction() {
 export async function logoutUserAction() {
   try {
     await apiGet(`${AUTH_URL}/api/auth/logout`);
+    const cookieStore = await cookies();
+    cookieStore.delete("token");
+    cookieStore.delete("refreshToken");
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message || "Failed to logout" };
