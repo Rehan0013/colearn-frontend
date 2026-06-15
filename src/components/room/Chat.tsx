@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, memo } from "react";
 import { useSelector } from "react-redux";
-import { Send, Paperclip, Smile, Loader2, Play, Volume2, Maximize2, X } from "lucide-react";
+import { Send, Paperclip, Smile, Loader2, Play, Volume2, Maximize2, X, FileText, Download } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import type { RootState } from "@/store";
 import { Avatar } from "@/components/ui/Avatar";
@@ -11,6 +11,32 @@ import { chatApi } from "@/lib/api";
 import toast from "react-hot-toast";
 
 const EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥", "🎉"];
+
+const getFileNameFromUrl = (url: string) => {
+    if (!url) return "Attachment";
+    try {
+        const decoded = decodeURIComponent(url);
+        const parts = decoded.split("/");
+        const lastPart = parts[parts.length - 1];
+        return lastPart.split("?")[0];
+    } catch {
+        return "Attachment";
+    }
+};
+
+const getFileIcon = (url: string, fileType?: string) => {
+    const fileName = getFileNameFromUrl(url).toLowerCase();
+    if (fileName.endsWith(".pdf") || fileType === "pdf") {
+        return <FileText size={18} className="text-red-500" />;
+    }
+    if (fileName.endsWith(".xls") || fileName.endsWith(".xlsx") || fileType === "xls" || fileType === "xlsx") {
+        return <FileText size={18} className="text-green-500" />;
+    }
+    if (fileName.endsWith(".doc") || fileName.endsWith(".docx") || fileType === "doc" || fileType === "docx") {
+        return <FileText size={18} className="text-blue-500" />;
+    }
+    return <FileText size={18} className="text-[var(--accent)]" />;
+};
 
 interface Props {
     roomId: string;
@@ -23,7 +49,9 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
     const { messages, typingUsers } = useSelector((s: RootState) => s.chat);
     const user = useSelector((s: RootState) => s.user.data);
     const [input, setInput] = useState("");
-    const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
+    const [pickerMsgId, setPickerMsgId] = useState<string | null>(null);
+    const [pickerSource, setPickerSource] = useState<'hover' | 'longpress' | null>(null);
+    const [isMsgNearTop, setIsMsgNearTop] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [pendingFile, setPendingFile] = useState<{ url: string; type: string } | null>(null);
     const [mounted, setMounted] = useState(false);
@@ -31,9 +59,68 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
     const fileInputRef = useRef<HTMLInputElement>(null);
     const typingTimer = useRef<NodeJS.Timeout | undefined>(undefined);
 
+    const longPressTimer = useRef<NodeJS.Timeout | null>(null);
+    const isLongPressActive = useRef(false);
+
     useEffect(() => {
         setMounted(true);
     }, []);
+
+    useEffect(() => {
+        if (pickerSource !== 'longpress') return;
+        
+        const handleOutsideClick = (e: MouseEvent | TouchEvent) => {
+            const target = e.target as HTMLElement;
+            if (!target.closest('.reaction-picker')) {
+                setPickerMsgId(null);
+                setPickerSource(null);
+            }
+        };
+
+        document.addEventListener("mousedown", handleOutsideClick);
+        document.addEventListener("touchstart", handleOutsideClick);
+        return () => {
+            document.removeEventListener("mousedown", handleOutsideClick);
+            document.removeEventListener("touchstart", handleOutsideClick);
+        };
+    }, [pickerSource]);
+
+    const startLongPress = (msgId: string, element: HTMLElement) => {
+        isLongPressActive.current = false;
+        longPressTimer.current = setTimeout(() => {
+            isLongPressActive.current = true;
+            
+            // Check if element is near the top of the scrollable container
+            const rect = element.getBoundingClientRect();
+            const parent = element.closest('.custom-scrollbar');
+            const parentRect = parent?.getBoundingClientRect();
+            if (rect && parentRect) {
+                const distanceToTop = rect.top - parentRect.top;
+                setIsMsgNearTop(distanceToTop < 60);
+            } else {
+                setIsMsgNearTop(false);
+            }
+
+            setPickerMsgId(msgId);
+            setPickerSource('longpress');
+            if (navigator.vibrate) {
+                navigator.vibrate(50);
+            }
+        }, 600);
+    };
+
+    const cancelLongPress = () => {
+        if (longPressTimer.current) {
+            clearTimeout(longPressTimer.current);
+            longPressTimer.current = null;
+        }
+    };
+
+    const handleReact = (msgId: string, emoji: string) => {
+        reactToMessage(msgId, emoji);
+        setPickerMsgId(null);
+        setPickerSource(null);
+    };
 
     // Auto-scroll to bottom on new message
     useEffect(() => {
@@ -121,8 +208,27 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
                                 "flex gap-2 group",
                                 isMine(msg) && "flex-row-reverse"
                             )}
-                            onMouseEnter={() => setHoveredMsg(msg.id || msg._id || null)}
-                            onMouseLeave={() => setHoveredMsg(null)}
+                            onMouseEnter={(e) => {
+                                // Check if element is near the top of the scrollable container
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const parent = e.currentTarget.closest('.custom-scrollbar');
+                                const parentRect = parent?.getBoundingClientRect();
+                                if (rect && parentRect) {
+                                    const distanceToTop = rect.top - parentRect.top;
+                                    setIsMsgNearTop(distanceToTop < 60);
+                                } else {
+                                    setIsMsgNearTop(false);
+                                }
+
+                                setPickerMsgId(msg.id || msg._id || null);
+                                setPickerSource('hover');
+                            }}
+                            onMouseLeave={() => {
+                                if (pickerSource === 'hover') {
+                                    setPickerMsgId(null);
+                                    setPickerSource(null);
+                                }
+                            }}
                         >
                             {/* Avatar */}
                             {!isMine(msg) && (
@@ -134,7 +240,11 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
                                 />
                             )}
 
-                            <div className={cn("flex flex-col gap-1 max-w-[80%]", isMine(msg) && "items-end")}>
+                            <div className={cn(
+                                "flex flex-col gap-1 max-w-[80%] relative", 
+                                isMine(msg) && "items-end",
+                                pickerMsgId === (msg.id || msg._id) && "z-30"
+                            )}>
                                 {/* Name + time */}
                                 {!isMine(msg) && (
                                     <span className="text-[11px] font-medium text-[var(--text-muted)] px-1">
@@ -143,13 +253,26 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
                                 )}
 
                                 {/* Bubble */}
-                                <div className={cn(
-                                    "relative rounded-2xl text-sm leading-relaxed overflow-hidden shadow-sm transition-all",
-                                    isMine(msg)
-                                        ? "bg-[var(--accent)] text-white rounded-tr-sm"
-                                        : "bg-[var(--bg-elevated)] text-[var(--text)] rounded-tl-sm border border-[var(--border)]/50",
-                                    (msg.fileUrl) ? "p-1.5" : "px-3 py-2"
-                                )}>
+                                <div 
+                                    className={cn(
+                                        "relative rounded-2xl text-sm leading-relaxed overflow-hidden shadow-sm transition-all select-none",
+                                        isMine(msg)
+                                            ? "bg-[var(--accent)] text-white rounded-tr-sm"
+                                            : "bg-[var(--bg-elevated)] text-[var(--text)] rounded-tl-sm border border-[var(--border)]/50",
+                                        (msg.fileUrl) ? "p-1.5" : "px-3 py-2"
+                                    )}
+                                    onMouseDown={(e) => startLongPress(msg.id || msg._id || "", e.currentTarget)}
+                                    onMouseUp={cancelLongPress}
+                                    onMouseLeave={cancelLongPress}
+                                    onTouchStart={(e) => startLongPress(msg.id || msg._id || "", e.currentTarget)}
+                                    onTouchEnd={cancelLongPress}
+                                    onTouchMove={cancelLongPress}
+                                    onContextMenu={(e) => {
+                                        if (isLongPressActive.current) {
+                                            e.preventDefault();
+                                        }
+                                    }}
+                                >
                                     {/* File Content */}
                                     {msg.fileUrl && (
                                         <div className="mb-1 rounded-xl overflow-hidden bg-black/5 ring-1 ring-white/10">
@@ -177,6 +300,30 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
                                                         <span className="text-[10px] font-medium truncate opacity-70">Voice/Audio Message</span>
                                                     </div>
                                                     <audio controls src={msg.fileUrl || undefined} className="w-full h-8 scale-90 origin-left" />
+                                                </div>
+                                            )}
+                                            {msg.fileType !== "image" && msg.fileType !== "video" && msg.fileType !== "audio" && (
+                                                <div className="p-3 bg-[var(--bg-surface)] rounded-xl m-1 border border-[var(--border)] flex items-center justify-between gap-3 min-w-[220px]">
+                                                    <div className="flex items-center gap-2.5 min-w-0">
+                                                        <div className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
+                                                            {getFileIcon(msg.fileUrl, msg.fileType || undefined)}
+                                                        </div>
+                                                        <div className="flex flex-col min-w-0">
+                                                            <span className="text-xs font-semibold truncate text-[var(--text)]">
+                                                                {getFileNameFromUrl(msg.fileUrl)}
+                                                            </span>
+                                                            <span className="text-[9px] text-[var(--text-muted)] font-medium uppercase tracking-wider">
+                                                                {msg.fileType || "file"}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => window.open(msg.fileUrl || undefined, "_blank")}
+                                                        className="p-1.5 rounded-lg hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text)] transition-colors active:scale-95 shrink-0"
+                                                        title="Download File"
+                                                    >
+                                                        <Download size={15} />
+                                                    </button>
                                                 </div>
                                             )}
                                         </div>
@@ -213,29 +360,33 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
                                         ))}
                                     </div>
                                 )}
-                            </div>
 
-                            {/* Reaction picker on hover */}
-                            {mounted && hoveredMsg === (msg.id || msg._id) && (
-                                <motion.div 
-                                    initial={{ opacity: 0, scale: 0.8, x: isMine(msg) ? -10 : 10 }}
-                                    animate={{ opacity: 1, scale: 1, x: 0 }}
-                                    className={cn(
-                                        "self-center flex gap-1 bg-[var(--bg-surface)] border border-[var(--border)] rounded-full px-2 py-1 shadow-lg z-10",
-                                        isMine(msg) ? "mr-1" : "ml-1"
-                                    )}
-                                >
-                                    {EMOJIS.map((e) => (
-                                        <button
-                                            key={e}
-                                            onClick={() => reactToMessage(msg.id || msg._id || "", e)}
-                                            className="p-1 hover:scale-125 transition-transform hover:bg-[var(--bg-elevated)] rounded-full"
+                                {/* Reaction picker on hover/longpress */}
+                                <AnimatePresence>
+                                    {mounted && pickerMsgId === (msg.id || msg._id) && (
+                                        <motion.div 
+                                            initial={{ opacity: 0, scale: 0.8, y: isMsgNearTop ? -10 : 10 }}
+                                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                                            exit={{ opacity: 0, scale: 0.8, y: isMsgNearTop ? -10 : 10 }}
+                                            className={cn(
+                                                "reaction-picker absolute flex gap-1 bg-[var(--bg-surface)] border border-[var(--border)] rounded-full px-2 py-1 shadow-lg z-50",
+                                                isMsgNearTop ? "top-full mt-1" : "bottom-full mb-1",
+                                                isMine(msg) ? "right-0" : "left-0"
+                                            )}
                                         >
-                                            <span className="text-sm leading-none select-none">{e}</span>
-                                        </button>
-                                    ))}
-                                </motion.div>
-                            )}
+                                            {EMOJIS.map((e) => (
+                                                <button
+                                                    key={e}
+                                                    onClick={() => handleReact(msg.id || msg._id || "", e)}
+                                                    className="p-1 hover:scale-125 transition-transform hover:bg-[var(--bg-elevated)] rounded-full"
+                                                >
+                                                    <span className="text-sm leading-none select-none">{e}</span>
+                                                </button>
+                                            ))}
+                                        </motion.div>
+                                    )}
+                                </AnimatePresence>
+                            </div>
                         </motion.div>
                     ))}
                 </AnimatePresence>
@@ -276,18 +427,24 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
                         animate={{ opacity: 1, scale: 1, y: 0 }}
                         className="p-2 bg-[var(--bg-elevated)] rounded-xl border border-[var(--border)] flex items-center gap-3 shadow-md"
                     >
-                        <div className="w-12 h-12 rounded-lg overflow-hidden bg-black/5 shrink-0 border border-[var(--border)]">
+                        <div className="w-12 h-12 rounded-lg overflow-hidden bg-[var(--bg-surface)] shrink-0 border border-[var(--border)] flex items-center justify-center">
                             {pendingFile.type === "image" ? (
                                 <img src={pendingFile.url} className="w-full h-full object-cover" alt="preview" />
+                            ) : pendingFile.type === "video" ? (
+                                <Play size={16} className="text-[var(--accent)]" />
+                            ) : pendingFile.type === "audio" ? (
+                                <Volume2 size={16} className="text-[var(--accent)]" />
                             ) : (
-                                <div className="w-full h-full flex items-center justify-center">
-                                    <Play size={16} className="text-[var(--accent)]" />
-                                </div>
+                                getFileIcon(pendingFile.url, pendingFile.type)
                             )}
                         </div>
                         <div className="flex-1 min-w-0">
-                            <p className="text-xs font-semibold text-[var(--text)] truncate">Attached {pendingFile.type}</p>
-                            <p className="text-[10px] text-[var(--text-muted)] font-medium">Ready to send</p>
+                            <p className="text-xs font-semibold text-[var(--text)] truncate">
+                                {getFileNameFromUrl(pendingFile.url)}
+                            </p>
+                            <p className="text-[10px] text-[var(--text-muted)] font-medium capitalize">
+                                {pendingFile.type || "file"} • Ready to send
+                            </p>
                         </div>
                         <button 
                             onClick={() => setPendingFile(null)}
@@ -307,7 +464,7 @@ export const Chat = memo(({ roomId, sendMessage, reactToMessage, sendTyping }: P
                         ref={fileInputRef}
                         onChange={handleFileSelect}
                         className="hidden"
-                        accept="image/*,video/*,audio/*"
+                        accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
                     />
                     
                     <button
