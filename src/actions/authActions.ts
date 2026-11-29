@@ -1,5 +1,5 @@
 "use server";
-import { apiGet, apiPost } from "./apiClient";
+import { apiGet, apiPost, apiPatch } from "./apiClient";
 import { cookies } from "next/headers";
 
 const AUTH_URL = process.env.NEXT_PUBLIC_AUTH_URL;
@@ -10,6 +10,24 @@ export async function fetchCurrentUserAction() {
     return { success: true, user: res.user };
   } catch (err: any) {
     return { success: false, error: err.message || "Failed to fetch current user" };
+  }
+}
+
+export async function checkUsernameAvailabilityAction(username: string) {
+  try {
+    const res = await apiGet(`${AUTH_URL}/api/auth/check-username?username=${encodeURIComponent(username)}`);
+    return { success: true, isAvailable: res.exists === false};
+  } catch (err: any) {
+    return { success: false, error: err.message || "Failed to check username availability" };
+  }
+}
+
+export async function updateUsernameAction(newUsername: string) {
+  try {
+    const res = await apiPatch(`${AUTH_URL}/api/auth/update-username`, { newUsername: newUsername });
+    return { success: true, data: res };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Failed to update username" };
   }
 }
 

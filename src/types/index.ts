@@ -7,6 +7,7 @@ export interface User {
         firstName: string;
         lastName: string;
     };
+    username: string;
     avatar: string;
     streak: number;
     totalStudyMinutes: number;

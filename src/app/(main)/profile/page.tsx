@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { UserCircle, Camera, Save, LogOut, ShieldAlert, Loader2 } from "lucide-react";
 import toast from "react-hot-toast";
 import { authApi } from "@/lib/api";
+import { checkUsernameAvailabilityAction, updateUsernameAction } from "@/actions/authActions";
 import { fetchCurrentUser, logoutUser, setUser } from "@/store/slices/userSlice";
 import { RootState, AppDispatch } from "@/store";
+import type { User } from "@/types";
 import { Avatar } from "@/components/ui/Avatar";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -18,12 +20,26 @@ export default function ProfilePage() {
 
     const [firstName, setFirstName] = useState(user?.fullName?.firstName || "");
     const [lastName, setLastName] = useState(user?.fullName?.lastName || "");
+    const [username, setUsername] = useState(user?.username ?? "");
+    const [usernameAvailability, setUsernameAvailability] = useState<
+        "idle" | "waiting" | "checking" | "available" | "unavailable" | "error"
+    >("idle");
+    const [usernameAvailabilityError, setUsernameAvailabilityError] = useState("");
     const [avatarFile, setAvatarFile] = useState<File | null>(null);
     const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
 
     const [saving, setSaving] = useState(false);
+    const [updatingUsername, setUpdatingUsername] = useState(false);
     const [loggingOutAll, setLoggingOutAll] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    const hasProfileChanges = Boolean(
+        user &&
+        (avatarFile ||
+            firstName !== user.fullName.firstName ||
+            lastName !== user.fullName.lastName)
+    );
+    const hasUsernameChanges = Boolean(user && username.trim() !== (user.username ?? ""));
 
     // Sync state if user loads later
     useEffect(() => {
@@ -31,7 +47,42 @@ export default function ProfilePage() {
             setFirstName(user.fullName.firstName);
             setLastName(user.fullName.lastName);
         }
-    }, [user]);
+    }, [user?.fullName.firstName, user?.fullName.lastName]);
+
+    useEffect(() => {
+        if (user) setUsername(user.username ?? "");
+    }, [user?.username]);
+
+    useEffect(() => {
+        const newUsername = username.trim();
+        if (!user || !newUsername || newUsername === (user.username ?? "")) {
+            setUsernameAvailability("idle");
+            setUsernameAvailabilityError("");
+            return;
+        }
+
+        let isCurrentRequest = true;
+        setUsernameAvailability("waiting");
+        setUsernameAvailabilityError("");
+
+        const timeout = setTimeout(async () => {
+            setUsernameAvailability("checking");
+            const result = await checkUsernameAvailabilityAction(newUsername);
+            if (!isCurrentRequest) return;
+
+            if (result.success) {
+                setUsernameAvailability(result.isAvailable ? "available" : "unavailable");
+            } else {
+                setUsernameAvailability("error");
+                setUsernameAvailabilityError(result.error);
+            }
+        }, 800);
+
+        return () => {
+            isCurrentRequest = false;
+            clearTimeout(timeout);
+        };
+    }, [username, user?.username]);
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files && e.target.files[0]) {
@@ -44,24 +95,67 @@ export default function ProfilePage() {
         }
     };
 
-    const handleSaveProfile = async () => {
-        if (!firstName) return toast.error("First name is required");
-        setSaving(true);
+    const persistUsername = async (currentUser: User) => {
+        const newUsername = username.trim();
+        if (newUsername === (currentUser.username ?? "")) return currentUser;
+        if (!newUsername || usernameAvailability !== "available") {
+            toast.error("Enter an available username");
+            return null;
+        }
+
+        setUpdatingUsername(true);
         try {
-            const formData = new FormData();
-            formData.append("firstName", firstName);
-            if (lastName) formData.append("lastName", lastName);
-            if (avatarFile) formData.append("avatar", avatarFile);
+            const result = await updateUsernameAction(newUsername);
+            if (!result.success) {
+                toast.error(result.error);
+                return null;
+            }
 
-            const res = await authApi.patch("/api/auth/update-profile", formData, {
-                headers: { "Content-Type": "multipart/form-data" },
-            });
+            const updatedUser = { ...currentUser, username: newUsername };
+            dispatch(setUser(updatedUser));
+            setUsername(newUsername);
+            setUsernameAvailability("idle");
+            toast.success("Username updated successfully!");
+            return updatedUser;
+        } finally {
+            setUpdatingUsername(false);
+        }
+    };
 
-            toast.success("Profile updated successfully!");
-            dispatch(setUser(res.data.user)); // Update Redux instantly
-            setAvatarFile(null); // Clear pending file
-        } catch (err: any) {
-            toast.error(err.response?.data?.message || "Failed to update profile");
+    const handleSaveProfile = async () => {
+        if (!user || (!hasProfileChanges && !hasUsernameChanges)) return;
+        if (hasProfileChanges && !firstName.trim()) return toast.error("First name is required");
+
+        setSaving(true);
+        let latestUser = user;
+        try {
+            if (hasProfileChanges) {
+                try {
+                    const formData = new FormData();
+                    formData.append("firstName", firstName);
+                    if (lastName) formData.append("lastName", lastName);
+                    if (avatarFile) formData.append("avatar", avatarFile);
+
+                    const res = await authApi.patch("/api/auth/update-profile", formData, {
+                        headers: { "Content-Type": "multipart/form-data" },
+                    });
+
+                    latestUser = res.data.user;
+                    dispatch(setUser(latestUser));
+                    setAvatarFile(null);
+                    toast.success("Profile updated successfully!");
+                } catch (err: any) {
+                    toast.error(err.response?.data?.message || "Failed to update profile");
+                }
+            }
+
+            if (hasUsernameChanges) {
+                if (usernameAvailability === "available") {
+                    await persistUsername(latestUser);
+                } else {
+                    toast.error("Username was not updated because it is not available.");
+                }
+            }
         } finally {
             setSaving(false);
         }
@@ -150,6 +244,34 @@ export default function ProfilePage() {
                     </div>
 
                     <div className="space-y-2">
+                        <label className="text-sm font-medium text-[var(--text)]">Username</label>
+                        <input
+                            type="text"
+                            value={username}
+                            onChange={e => setUsername(e.target.value.replace(/\s/g, "").slice(0, 20))}
+                            maxLength={20}
+                            autoComplete="username"
+                            className="w-full bg-[var(--bg-surface)] border border-[var(--border)] rounded-lg px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)] transition-all"
+                        />
+                        <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
+                            <p className={`text-xs ${
+                                usernameAvailability === "available"
+                                    ? "text-green-600"
+                                    : usernameAvailability === "unavailable" || usernameAvailability === "error"
+                                        ? "text-[var(--red)]"
+                                        : "text-[var(--text-muted)]"
+                            }`} aria-live="polite">
+                                {usernameAvailability === "waiting" && "Checking availability shortly..."}
+                                {usernameAvailability === "checking" && "Checking username availability..."}
+                                {usernameAvailability === "available" && "Username is available."}
+                                {usernameAvailability === "unavailable" && "Username is already taken."}
+                                {usernameAvailability === "error" && (usernameAvailabilityError || "Could not check username availability.")}
+                                {usernameAvailability === "idle" && username.trim() === (user.username ?? "") && "This is your current username."}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="space-y-2">
                         <label className="text-sm font-medium text-[var(--text)]">Email Address</label>
                         <input 
                             type="email" 
@@ -161,7 +283,16 @@ export default function ProfilePage() {
                     </div>
 
                     <div className="pt-4 border-t border-[var(--border)] flex justify-end">
-                        <Button onClick={handleSaveProfile} disabled={saving || (!avatarFile && firstName === user.fullName.firstName && lastName === user.fullName.lastName)} className="gap-2 bg-[var(--accent)] text-white hover:bg-[var(--accent)]/90">
+                        <Button
+                            onClick={handleSaveProfile}
+                            disabled={
+                                saving ||
+                                updatingUsername ||
+                                (!hasProfileChanges && !hasUsernameChanges) ||
+                                (hasUsernameChanges && (usernameAvailability === "waiting" || usernameAvailability === "checking"))
+                            }
+                            className="gap-2 bg-[var(--accent)] text-white hover:bg-[var(--accent)]/90"
+                        >
                             {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
                             Save Changes
                         </Button>
