@@ -16,6 +16,18 @@ export interface User {
     createdAt: string;
 }
 
+export interface PublicUserProfile {
+    _id: string;
+    fullName: {
+        firstName: string;
+        lastName: string;
+    };
+    username: string;
+    avatar: string | null;
+    totalStudyMinutes: number;
+    streak: number;
+}
+
 // ── Room ──────────────────────────────────────────────────────────────────────
 
 export interface RoomMember {
