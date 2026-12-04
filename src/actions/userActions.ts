@@ -57,3 +57,46 @@ export async function fetchUserSessionHistorybyUsernameAction(
     return { success: false, error: err.message || "Failed to fetch user session history" };
   }
 }
+
+export async function fetchUserStudyActivitybyUsernameAction(
+  username: string,
+  startDate: string,
+): Promise<
+  | { success: true; sessions: PublicSessionHistoryItem[] }
+  | { success: false; error: string }
+> {
+  try {
+    const sessions: PublicSessionHistoryItem[] = [];
+    const limit = 100;
+    let page = 1;
+    let pages = 1;
+
+    while (page <= pages) {
+      const res = await apiGet(
+        `${SESSION_URL}/api/sessions/user-profile/${encodeURIComponent(username)}/history?page=${page}&limit=${limit}`,
+      );
+      const pageSessions = res.sessions as PublicSessionHistoryItem[];
+      const pagination = res.pagination as ResponsePagination;
+      sessions.push(
+        ...pageSessions.filter(
+          (session) => new Date(session.joinedAt).toISOString().slice(0, 10) >= startDate,
+        ),
+      );
+      pages = pagination.pages;
+
+      const oldestSession = pageSessions[pageSessions.length - 1];
+      if (
+        !oldestSession ||
+        new Date(oldestSession.joinedAt).toISOString().slice(0, 10) < startDate
+      ) {
+        break;
+      }
+
+      page += 1;
+    }
+
+    return { success: true, sessions };
+  } catch (err: any) {
+    return { success: false, error: err.message || "Failed to fetch user study activity" };
+  }
+}

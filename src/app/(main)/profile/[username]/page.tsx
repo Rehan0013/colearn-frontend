@@ -12,6 +12,7 @@ import {
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/Card";
+import { PublicStudyActivity } from "@/components/profile/PublicStudyActivity";
 import { formatMinutes, getStreakEmoji } from "@/lib/utils";
 import type { PublicSessionHistoryItem, PublicUserProfile, ResponsePagination } from "@/types";
 
@@ -177,6 +178,7 @@ export default function PublicProfilePage() {
                 </Card>
             </section>
 
+            <PublicStudyActivity key={username} username={username} />
             <PublicSessionHistory key={username} username={username} />
         </div>
     );
