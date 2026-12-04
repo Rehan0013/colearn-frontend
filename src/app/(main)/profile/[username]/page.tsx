@@ -3,12 +3,17 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Clock3, Flame } from "lucide-react";
-import { fetchUserStatsbyUsernameAction } from "@/actions/userActions";
+import { format } from "date-fns";
+import { ArrowLeft, BookOpen, CalendarDays, ChevronLeft, ChevronRight, Clock3, Flame } from "lucide-react";
+import {
+    fetchUserSessionHistorybyUsernameAction,
+    fetchUserStatsbySessionUsernameAction,
+} from "@/actions/userActions";
 import { Avatar } from "@/components/ui/Avatar";
-import { Card } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { Card, CardHeader, CardTitle } from "@/components/ui/Card";
 import { formatMinutes, getStreakEmoji } from "@/lib/utils";
-import type { PublicUserProfile } from "@/types";
+import type { PublicSessionHistoryItem, PublicUserProfile, ResponsePagination } from "@/types";
 
 export default function PublicProfilePage() {
     const { username } = useParams<{ username: string }>();
@@ -25,7 +30,7 @@ export default function PublicProfilePage() {
             setError(null);
 
             try {
-                const result = await fetchUserStatsbyUsernameAction(username);
+                const result = await fetchUserStatsbySessionUsernameAction(username);
                 if (!isCurrentRequest) return;
 
                 if (!result.success) {
@@ -138,6 +143,17 @@ export default function PublicProfilePage() {
                     </div>
                 </Card>
                 <Card className="flex items-center gap-4">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                        <Clock3 size={22} />
+                    </div>
+                    <div>
+                        <p className="text-sm text-[var(--text-muted)]">Studied today</p>
+                        <p className="mt-1 text-xl font-bold text-[var(--text)]">
+                            {formatMinutes(profile.todayMinutes ?? 0)}
+                        </p>
+                    </div>
+                </Card>
+                <Card className="flex items-center gap-4">
                     <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-orange-500/10 text-orange-500">
                         <Flame size={22} />
                     </div>
@@ -148,7 +164,144 @@ export default function PublicProfilePage() {
                         </p>
                     </div>
                 </Card>
+                <Card className="flex items-center gap-4">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-orange-500/10 text-orange-500">
+                        <Flame size={22} />
+                    </div>
+                    <div>
+                        <p className="text-sm text-[var(--text-muted)]">Longest streak</p>
+                        <p className="mt-1 text-xl font-bold text-[var(--text)]">
+                            {profile.longestStreak ?? 0} {(profile.longestStreak ?? 0) === 1 ? "day" : "days"}
+                        </p>
+                    </div>
+                </Card>
             </section>
+
+            <PublicSessionHistory key={username} username={username} />
         </div>
+    );
+}
+
+function PublicSessionHistory({ username }: { username: string }) {
+    const [page, setPage] = useState(1);
+    const [sessions, setSessions] = useState<PublicSessionHistoryItem[]>([]);
+    const [pagination, setPagination] = useState<ResponsePagination | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+        let isCurrentRequest = true;
+
+        const loadHistory = async () => {
+            setLoading(true);
+            setError(null);
+
+            try {
+                const result = await fetchUserSessionHistorybyUsernameAction(username, page);
+                if (!isCurrentRequest) return;
+
+                if (!result.success) {
+                    setError(result.error);
+                } else {
+                    setSessions(result.history);
+                    setPagination(result.pagination);
+                }
+            } catch (err) {
+                if (!isCurrentRequest) return;
+                setError(err instanceof Error ? err.message : "Failed to load session history.");
+            } finally {
+                if (isCurrentRequest) setLoading(false);
+            }
+        };
+
+        void loadHistory();
+        return () => {
+            isCurrentRequest = false;
+        };
+    }, [username, page]);
+
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle>Study session history</CardTitle>
+                <span className="text-xs text-[var(--text-muted)]">
+                    {pagination ? `${pagination.total} sessions` : "Recent sessions"}
+                </span>
+            </CardHeader>
+
+            {loading ? (
+                <p className="py-8 text-center text-sm text-[var(--text-muted)]" role="status">
+                    Loading session history…
+                </p>
+            ) : error ? (
+                <p className="py-8 text-center text-sm text-[var(--red)]" role="alert">{error}</p>
+            ) : sessions.length === 0 ? (
+                <div className="py-8 text-center text-sm text-[var(--text-muted)]">
+                    <BookOpen size={22} className="mx-auto mb-2 opacity-50" />
+                    No study sessions recorded yet.
+                </div>
+            ) : (
+                <>
+                    <div className="overflow-x-auto rounded-[var(--radius)] border border-[var(--border)]">
+                        <table className="w-full border-collapse text-left text-sm">
+                            <thead>
+                                <tr className="border-b border-[var(--border)] bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                                    <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wider">Date</th>
+                                    <th className="px-4 py-3 text-xs font-semibold uppercase tracking-wider">Subject</th>
+                                    <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider">Duration</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--border)]">
+                                {sessions.map((session) => (
+                                    <tr key={session._id} className="text-[var(--text)]">
+                                        <td className="whitespace-nowrap px-4 py-3">
+                                            <span className="inline-flex items-center gap-2">
+                                                <CalendarDays size={14} className="text-[var(--text-muted)]" />
+                                                {format(new Date(session.joinedAt), "MMM d, yyyy")}
+                                            </span>
+                                        </td>
+                                        <td className="px-4 py-3">{session.subject || "Study session"}</td>
+                                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                                            <span className="inline-flex items-center justify-end gap-1.5">
+                                                <Clock3 size={14} className="text-[var(--text-muted)]" />
+                                                {formatMinutes(session.durationMinutes)}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {pagination && pagination.pages > 1 && (
+                        <div className="mt-4 flex items-center justify-end gap-2">
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                aria-label="Previous page"
+                                disabled={page <= 1 || loading}
+                                onClick={() => setPage((currentPage) => currentPage - 1)}
+                                className="h-8 w-8 p-0"
+                            >
+                                <ChevronLeft size={16} />
+                            </Button>
+                            <span className="min-w-[5ch] text-center text-xs text-[var(--text-muted)]">
+                                {page} / {pagination.pages}
+                            </span>
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                aria-label="Next page"
+                                disabled={page >= pagination.pages || loading}
+                                onClick={() => setPage((currentPage) => currentPage + 1)}
+                                className="h-8 w-8 p-0"
+                            >
+                                <ChevronRight size={16} />
+                            </Button>
+                        </div>
+                    )}
+                </>
+            )}
+        </Card>
     );
 }

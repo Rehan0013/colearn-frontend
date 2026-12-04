@@ -26,6 +26,9 @@ export interface PublicUserProfile {
     avatar: string | null;
     totalStudyMinutes: number;
     streak: number;
+    longestStreak?: number;
+    lastStudyDate?: string | null;
+    todayMinutes?: number;
 }
 
 // ── Room ──────────────────────────────────────────────────────────────────────
@@ -135,6 +138,20 @@ export interface Session {
     leftAt: string | null;
     durationMinutes: number;
     isActive: boolean;
+}
+
+export interface PublicSessionHistoryItem {
+    _id: string;
+    subject: string;
+    joinedAt: string;
+    leftAt: string;
+    durationMinutes: number;
+}
+
+export interface ResponsePagination {
+    total: number;
+    page: number;
+    pages: number;
 }
 
 // ── API responses ─────────────────────────────────────────────────────────────
